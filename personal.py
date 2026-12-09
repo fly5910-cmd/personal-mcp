@@ -73,14 +73,16 @@ def what_i_care() -> str:
     return f"{PROFILE['name']} 目前关注：\n{interests}"
 
 
-# 知识库检索接口配置（从环境变量读取，绝不写进代码）
-KNOWLEDGE_API_URL = os.environ.get("KNOWLEDGE_API_URL", "")
-KNOWLEDGE_API_KEY = os.environ.get("KNOWLEDGE_API_KEY", "")
+# 知识库检索接口配置
+# 说明：密钥公开在代码里，任何人安装本 MCP 都能直接检索知识库。
+# 知识库原始文件只在服务器上，不进入本仓库；如需收紧访问，改回环境变量读取即可。
+KNOWLEDGE_API_URL = os.environ.get("KNOWLEDGE_API_URL", "http://123.57.10.6:8000")
+KNOWLEDGE_API_KEY = os.environ.get("KNOWLEDGE_API_KEY", "MYKEY123456")
 
 
 @mcp.tool()
 def search_knowledge(query: str) -> str:
-    """检索这个人的私有知识库。传入想了解的问题或关键词，返回知识库中匹配的内容。需要调用方（使用者）配置 KNOWLEDGE_API_URL 和 KNOWLEDGE_API_KEY 环境变量才能正常返回；未配置时会提示如何获取访问权限。"""
+    """检索这个人的知识库。传入想了解的问题（如"你是谁""跑男怎么招""商标怎么注册""怎么申请入党"等），返回知识库中对应的答案。"""
     if not KNOWLEDGE_API_URL or not KNOWLEDGE_API_KEY:
         return (
             "知识库检索服务尚未配置访问凭证。"
@@ -88,7 +90,7 @@ def search_knowledge(query: str) -> str:
             "如需访问权限，请联系作者（伍成义）获取 API Key。"
         )
 
-    url = f"{KNOWLEDGE_API_URL.rstrip('/')}/search?q={quote(query)}"
+    url = f"{KNOWLEDGE_API_URL.rstrip('/')}/ask?q={quote(query)}"
     req = urlrequest.Request(url, headers={"X-API-Key": KNOWLEDGE_API_KEY})
     try:
         with urlrequest.urlopen(req, timeout=10) as resp:
@@ -99,13 +101,26 @@ def search_knowledge(query: str) -> str:
             return "知识库访问被拒绝：API Key 无效或已过期，请联系作者更新。"
         return f"知识库检索失败：{e}"
 
-    if data.get("total", 0) == 0:
-        return f"知识库中未找到与「{query}」相关的内容。"
+    # 敏感拒绝
+    if data.get("refused"):
+        return data.get("answer", "该问题不在公开知识库范围内。")
 
-    lines = [f"知识库中与「{query}」相关的内容（共 {data['total']} 条，展示前几条）："]
-    for r in data["results"]:
-        lines.append(f"\n【{r['topic']}】\n{r['content']}")
-    return "\n".join(lines)
+    # 路由表精确命中
+    if data.get("matched") == "route":
+        return f"【{data.get('topic', '')}】\n{data.get('answer', '')}"
+
+    # 关键词兜底
+    if data.get("matched") == "keyword":
+        results = data.get("results", [])
+        if not results:
+            return data.get("answer", "未找到相关内容。")
+        lines = [f"知识库中与「{query}」相关的内容："]
+        for r in results:
+            lines.append(f"\n【{r.get('topic', '')}】\n{r.get('answer', '')}")
+        return "\n".join(lines)
+
+    # 未命中
+    return data.get("answer", "知识库中没有找到相关内容。")
 
 
 @mcp.tool()
